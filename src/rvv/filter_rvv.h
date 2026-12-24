@@ -46,19 +46,15 @@ png_rvv_filter_sub(png_byte *row, unsigned int bpp, size_t n)
    while (i < n)
    {
       size_t vl = __riscv_vsetvl_e8m4(n - i);
-      vuint8m4_t vid = __riscv_vid_v_u8m4(vl);
+      size_t carry_vl = vl < bpp ? vl : bpp;
       vint8m4_t v = __riscv_vle8_v_i8m4((const int8_t *)(row + i), vl);
       vint8m4_t zero = __riscv_vmv_v_x_i8m4(0, vl);
-      /* 进位：本块第 k 个元素（k<bpp）的前驱在 row[i-bpp+k]，已在内存里 */
-      vint8m4_t vprev = __riscv_vle8_v_i8m4((const int8_t *)(row + i - bpp), vl);
-      vint8m4_t vcarry = __riscv_vrgather_vv_i8m4(vprev, vid, vl);
-      vbool2_t mcarry = __riscv_vmsltu_vx_u8m4_b2(vid, (uint8_t)bpp, vl);
+      /* 进位：本块前 bpp 个元素的前驱在 row[i-bpp..i-1]，已在内存里；
+       * 用 _tu 只更新前 carry_vl 个通道，避免 u8 vid 在 VLEN>=1024 时回绕重复加进位。 */
+      vint8m4_t vprev = __riscv_vle8_v_i8m4((const int8_t *)(row + i - bpp), carry_vl);
       size_t s;
 
-      /* 进位必须先注入：否则第一段 bpp 元素的前驱（上一块末 bpp 字节）不会
-       * 通过倍增传播到后面的元素上。 */
-      vcarry = __riscv_vmerge_vvm_i8m4(zero, vcarry, mcarry, vl);
-      v = __riscv_vadd_vv_i8m4(v, vcarry, vl);
+      v = __riscv_vadd_vv_i8m4_tu(v, v, vprev, carry_vl);
 
       /* 尾块比 bpp 还短时整块都是"进位区"，没有倍增步骤 */
       for (s = bpp; s < vl; s <<= 1)
